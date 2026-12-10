@@ -663,11 +663,13 @@ Glue: `trop/src/port/occupancy.rs`:
 `OccupancyCheckConfig::from(&OccupancyConfig)` and the `flags`/`from_flags`
 field copies; `OccupancyProbe::new` (kernel `Probe` to `127.0.0.1` / `0.0.0.0`
 / `::1` / `::` plus the port); `SystemOccupancyChecker::report_with`
-(classifies each bind `io::Result`: `Ok` is `Free`, `AddrInUse` is `InUse`, any
-other error is `Failed(error)`, and the `FnMut` runner is wrapped in a
-`RefCell`); `scan_range` (`Port` <-> `u16`); `MockOccupancyChecker`;
-`OccupancyOwner::refresh_status`. Socket binds, error-kind classification, and
-owner lookups stay outside the kernel.
+(classifies each bind `io::Result`: `Ok` is `Free`; `AddrInUse`, and on Windows
+a bind refused with `WSAEACCES` (the port is held exclusively by another
+socket, as the mDNS responder holds UDP 5353, or excluded by the system), is
+`InUse` (`bind_error_is_in_use`); any other error is `Failed(error)`; and the
+`FnMut` runner is wrapped in a `RefCell`); `scan_range` (`Port` <-> `u16`);
+`MockOccupancyChecker`; `OccupancyOwner::refresh_status`. Socket binds,
+error-kind classification, and owner lookups stay outside the kernel.
 
 - `effective_occupancy_flags`: each skip flag is on exactly when the global
   `skip` or its own setting is `Some(true)`. `None` and `Some(false)` both mean

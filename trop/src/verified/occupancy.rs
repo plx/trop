@@ -14,8 +14,9 @@
 //!   checking is disabled, so it agrees with the system checker's matrix.
 //! - `OccupancyOwner::refresh_status` uses [`owner_status`].
 //!
-//! The socket binds, the `AddrInUse` classification of an `io::Error`, and
-//! the owner lookups stay outside the kernel.
+//! The socket binds, the classification of a bind's `io::Error` (`AddrInUse`,
+//! and on Windows `WSAEACCES`, is `InUse`; see `bind_error_is_in_use` in the
+//! glue), and the owner lookups stay outside the kernel.
 
 use vstd::prelude::*;
 
@@ -713,7 +714,8 @@ pub proof fn lemma_all_interfaces_only_adds_wildcards(flags: OccFlags, probe: Pr
 pub enum ProbeOutcome<E> {
     /// The address was free (the bind succeeded).
     Free,
-    /// The address was in use (the bind failed with `AddrInUse`).
+    /// The address was in use (the bind failed with `AddrInUse`, or on Windows
+    /// was refused with `WSAEACCES`).
     InUse,
     /// The probe itself failed with `E`, so occupancy is unknown.
     Failed(E),

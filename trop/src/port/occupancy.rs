@@ -170,8 +170,10 @@ fn scan_range<T>(range: &PortRange, inspect: impl Fn(Port) -> Result<Option<T>>)
 /// Each enabled protocol/address-family pair is checked on localhost. When
 /// `check_all_interfaces` is enabled, a wildcard-address probe is added for
 /// every enabled pair. Successful binds are immediately closed. An
-/// `AddrInUse` result means occupied; any other system error is returned with
-/// probe context so callers can fail closed without losing the diagnostic.
+/// `AddrInUse` result means occupied, and so does a Windows bind refused with
+/// `WSAEACCES` (see [`bind_error_is_in_use`]); any other system error is
+/// returned with probe context so callers can fail closed without losing the
+/// diagnostic.
 ///
 /// # Examples
 ///
@@ -487,6 +489,27 @@ impl std::error::Error for ProbeFailure {
     }
 }
 
+/// Windows' `WSAEACCES`: "An attempt was made to access a socket in a way
+/// forbidden by its access permissions."
+const WSAEACCES: i32 = 10013;
+
+/// Whether a failed bind probe shows the port occupied (`windows` says
+/// whether the bind ran on Windows; production passes `cfg!(windows)`).
+///
+/// `AddrInUse` does on every platform. On Windows a bind refused with
+/// `WSAEACCES` does too. Windows answers it when another socket holds the
+/// port exclusively (`SO_EXCLUSIVEADDRUSE`, as system services such as the
+/// mDNS responder on UDP 5353 do) or when the port lies in a range the
+/// system has excluded from use (`netsh int ipv4 show excludedportrange`).
+/// Either way no application can bind the port, so it is treated as occupied
+/// (skipped by allocation, reported by `scan`) rather than as a failed check,
+/// as the conservative-allocation rule asks. Elsewhere `EACCES` means a
+/// privileged port, which says nothing about occupancy, so it stays a probe
+/// failure, as does every other error.
+fn bind_error_is_in_use(error: &io::Error, windows: bool) -> bool {
+    error.kind() == io::ErrorKind::AddrInUse || (windows && error.raw_os_error() == Some(WSAEACCES))
+}
+
 impl SystemOccupancyChecker {
     /// The bind probes the policy selects for `port`, in matrix order.
     #[cfg(test)]
@@ -562,8 +585,9 @@ impl SystemOccupancyChecker {
     ///
     /// The verified kernel selects the probes, runs them in matrix order, and
     /// stops at the first failure; this glue only maps kernel probes to
-    /// socket addresses and classifies each bind result: success is free,
-    /// `AddrInUse` is occupied, and any other error is a probe failure.
+    /// socket addresses and classifies each bind result: success is free, an
+    /// error [`bind_error_is_in_use`] accepts is occupied, and any other error
+    /// is a probe failure.
     fn report_with<F>(
         port: Port,
         config: &OccupancyCheckConfig,
@@ -579,7 +603,7 @@ impl SystemOccupancyChecker {
             let mut run_probe = run_probe.borrow_mut();
             match (*run_probe)(&OccupancyProbe::new(port, probe)) {
                 Ok(()) => kernel::ProbeOutcome::Free,
-                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                Err(error) if bind_error_is_in_use(&error, cfg!(windows)) => {
                     kernel::ProbeOutcome::InUse
                 }
                 Err(error) => kernel::ProbeOutcome::Failed(error),
@@ -621,8 +645,8 @@ impl SystemOccupancyChecker {
     ///
     /// # Errors
     ///
-    /// Returns an error when an enabled bind probe fails for a reason other
-    /// than address-in-use.
+    /// Returns an error when an enabled bind probe fails for a reason that
+    /// does not show the port occupied (see [`bind_error_is_in_use`]).
     pub fn inspect_port(
         &self,
         port: Port,
@@ -642,8 +666,8 @@ impl SystemOccupancyChecker {
     ///
     /// # Errors
     ///
-    /// Returns an error when any enabled bind probe fails for a reason other
-    /// than address-in-use.
+    /// Returns an error when any enabled bind probe fails for a reason that
+    /// does not show the port occupied (see [`bind_error_is_in_use`]).
     pub fn find_occupied_reports(
         &self,
         range: &PortRange,
@@ -1464,6 +1488,75 @@ mod tests {
         assert!(matches!(error, Error::OccupancyCheckFailed { .. }));
         assert!(diagnostic.contains("TCP IPv4 localhost bind at 127.0.0.1:5050"));
         assert!(diagnostic.contains("synthetic unknown failure"));
+    }
+
+    /// The bind-error classification on both platform branches: only
+    /// `AddrInUse`, and on Windows `WSAEACCES`, show the port occupied.
+    #[test]
+    fn test_bind_error_is_in_use_classification() {
+        let wsaeacces = || io::Error::from_raw_os_error(WSAEACCES);
+        for windows in [false, true] {
+            assert!(bind_error_is_in_use(
+                &io::Error::new(io::ErrorKind::AddrInUse, "in use"),
+                windows
+            ));
+            assert_eq!(bind_error_is_in_use(&wsaeacces(), windows), windows);
+            // A permission error without Windows' code (Unix `EACCES` for a
+            // privileged port, or one built without an OS code) is a failure.
+            assert!(!bind_error_is_in_use(
+                &io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+                windows
+            ));
+            assert!(!bind_error_is_in_use(
+                &io::Error::new(io::ErrorKind::AddrNotAvailable, "no address"),
+                windows
+            ));
+            assert!(!bind_error_is_in_use(&io::Error::other("other"), windows));
+        }
+        #[cfg(unix)]
+        assert!(!bind_error_is_in_use(
+            &io::Error::from_raw_os_error(libc::EACCES),
+            false
+        ));
+    }
+
+    /// A bind refused with `WSAEACCES` (on Windows: the port is held
+    /// exclusively, as the mDNS responder holds UDP 5353, or excluded by the
+    /// system) makes the port occupied there, with that probe as evidence.
+    /// Elsewhere the same raw code is no occupancy signal and fails closed.
+    #[test]
+    fn test_wsaeacces_bind_is_occupied_on_windows_and_fails_closed_elsewhere() {
+        let port = Port::try_from(5353).unwrap();
+        let udp_ipv4_localhost = |probe: &OccupancyProbe| {
+            matches!(
+                (probe.protocol, probe.address),
+                (OccupancyProtocol::Udp, SocketAddr::V4(address)) if address.ip().is_loopback()
+            )
+        };
+        let result =
+            SystemOccupancyChecker::report_with(port, &OccupancyCheckConfig::default(), |probe| {
+                if udp_ipv4_localhost(probe) {
+                    Err(io::Error::from_raw_os_error(WSAEACCES))
+                } else {
+                    Ok(())
+                }
+            });
+        if cfg!(windows) {
+            let report = result.unwrap();
+            assert_eq!(report.enabled_probe_count, 4);
+            assert_eq!(report.occupied_probes.len(), 1);
+            let evidence = &report.occupied_probes[0];
+            assert_eq!(evidence.protocol, OccupancyProtocol::Udp);
+            assert_eq!(evidence.address_family, OccupancyAddressFamily::Ipv4);
+            assert_eq!(evidence.scope, OccupancyScope::Localhost);
+            assert!(report.is_occupied());
+        } else {
+            let error = result.unwrap_err();
+            assert!(matches!(error, Error::OccupancyCheckFailed { .. }));
+            assert!(error
+                .to_string()
+                .contains("UDP IPv4 localhost bind at 127.0.0.1:5353"));
+        }
     }
 
     #[test]
