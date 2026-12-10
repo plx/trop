@@ -1865,19 +1865,23 @@ mod tests {
     #[test]
     fn metadata_update_last_use_boundaries() {
         use crate::verified::storage::MAX_STORABLE_UNIX_SECS;
-        use std::time::{Duration, UNIX_EPOCH};
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
         let db = create_test_database();
         let reservation = create_test_reservation("/test/metadata", 5000);
         Database::create_reservation_simple(db.connection(), &reservation).unwrap();
         let key = reservation.key();
-        let update = |project: Option<&str>, task: Option<&str>, secs: u64| {
+        // Windows' `SystemTime` (FILETIME) ends in year 30828, so chrono's
+        // maximum and the second after it cannot be built there; those
+        // boundaries run wherever they are representable (every Unix).
+        let at = |secs: u64| UNIX_EPOCH.checked_add(Duration::from_secs(secs));
+        let update = |project: Option<&str>, task: Option<&str>, last_used: SystemTime| {
             Database::update_metadata_and_last_used_simple(
                 db.connection(),
                 key,
                 project,
                 task,
-                UNIX_EPOCH + Duration::from_secs(secs),
+                last_used,
             )
         };
         let stored_last_use = || -> i64 {
@@ -1890,28 +1894,41 @@ mod tests {
                 .unwrap()
         };
 
+        let mut last_written = 0;
         for secs in [0, 1, MAX_STORABLE_UNIX_SECS] {
-            assert!(update(Some("p"), Some("t"), secs).unwrap(), "{secs}");
+            let last_used = at(secs);
+            assert!(
+                last_used.is_some() || cfg!(windows),
+                "{secs} must be representable"
+            );
+            let Some(last_used) = last_used else { continue };
+            assert!(update(Some("p"), Some("t"), last_used).unwrap(), "{secs}");
             assert_eq!(stored_last_use(), i64::try_from(secs).unwrap());
             assert!(Database::get_reservation(db.connection(), key)
                 .unwrap()
                 .is_some());
+            last_written = secs;
         }
-        match update(Some("p"), Some("t"), MAX_STORABLE_UNIX_SECS + 1) {
-            Err(Error::Validation { field, .. }) => assert_eq!(field, "timestamp"),
-            other => panic!("expected a timestamp validation error, got {other:?}"),
-        }
-        // The project is checked before the last use.
-        match update(Some(" p"), None, MAX_STORABLE_UNIX_SECS + 1) {
-            Err(Error::Validation { field, .. }) => assert_eq!(field, "project"),
-            other => panic!("expected a project validation error, got {other:?}"),
-        }
-        assert_eq!(
-            stored_last_use(),
-            i64::try_from(MAX_STORABLE_UNIX_SECS).unwrap()
+        let beyond = at(MAX_STORABLE_UNIX_SECS + 1);
+        assert!(
+            beyond.is_some() || cfg!(windows),
+            "chrono's maximum + 1 must be representable"
         );
+        if let Some(beyond) = beyond {
+            match update(Some("p"), Some("t"), beyond) {
+                Err(Error::Validation { field, .. }) => assert_eq!(field, "timestamp"),
+                other => panic!("expected a timestamp validation error, got {other:?}"),
+            }
+            // The project is checked before the last use.
+            match update(Some(" p"), None, beyond) {
+                Err(Error::Validation { field, .. }) => assert_eq!(field, "project"),
+                other => panic!("expected a project validation error, got {other:?}"),
+            }
+        }
+        // Rejected updates write nothing.
+        assert_eq!(stored_last_use(), i64::try_from(last_written).unwrap());
 
-        assert!(update(None, None, 7).unwrap());
+        assert!(update(None, None, at(7).unwrap()).unwrap());
         let cleared = Database::get_reservation(db.connection(), key)
             .unwrap()
             .unwrap();

@@ -873,6 +873,10 @@ fn group_base_is_checked_against_the_configured_range() {
          Base port 6000 must be within port range 6100..6200"
     );
 
+    // Discovery names files under the canonical working directory (on
+    // macOS `/var` is `/private/var`; on Windows the path is verbatim).
+    let canonical_dir = dir.canonicalize().unwrap();
+
     // A higher file that moves the range is named, although the base is
     // declared by trop.yaml (which is valid on its own).
     write(dir, "trop.yaml", GROUP_AT_6000);
@@ -881,7 +885,10 @@ fn group_base_is_checked_against_the_configured_range() {
     assert_eq!(
         base_error(builder().build_effective()),
         (
-            format!("reservations.base ({})", local.display()),
+            format!(
+                "reservations.base ({})",
+                canonical_dir.join("trop.local.yaml").display()
+            ),
             "Base port 6000 must be within port range 6500..7000".to_string()
         )
     );
@@ -900,7 +907,10 @@ fn group_base_is_checked_against_the_configured_range() {
     assert_eq!(
         base_error(builder().build_effective()),
         (
-            format!("reservations.base ({})", dir.join("trop.yaml").display()),
+            format!(
+                "reservations.base ({})",
+                canonical_dir.join("trop.yaml").display()
+            ),
             "Base port 6000 must be within port range 6500..7000".to_string()
         )
     );

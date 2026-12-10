@@ -540,10 +540,20 @@ fn canonicalize_existing_matches_legacy_on_edge_cases() {
 fn canonicalize_existing_cannot_step_over_parent_components() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("missing").join("..");
-    assert!(matches!(
-        canonicalize_existing(&path),
-        Err(Error::InvalidPath { .. })
-    ));
+    let result = canonicalize_existing(&path);
+    if cfg!(windows) {
+        // Win32 path normalization drops `missing\..` lexically before any
+        // lookup (for paths that are not verbatim), so the operating system
+        // itself names the temporary directory and the full
+        // canonicalization succeeds. Elsewhere `..` cannot step over a
+        // missing component.
+        assert_eq!(
+            result.unwrap(),
+            (std::fs::canonicalize(dir.path()).unwrap(), None)
+        );
+    } else {
+        assert!(matches!(result, Err(Error::InvalidPath { .. })));
+    }
     assert!(matches!(
         canonicalize_existing(Path::new("")),
         Err(Error::InvalidPath { .. })

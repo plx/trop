@@ -2065,15 +2065,15 @@ mod tests {
         let max_age_secs = 7 * SECONDS_PER_DAY;
         let now_secs = 100 * SECONDS_PER_DAY;
         let evaluated_at = at_unix_secs(now_secs);
+        // The smallest step the platform's `SystemTime` represents: Windows
+        // counts 100 ns intervals (FILETIME), so a 1 ns step is a no-op there.
+        let tick = Duration::from_nanos(if cfg!(windows) { 100 } else { 1 });
         let cases = [
             // Exactly the maximum age: kept.
             (at_unix_secs(now_secs - max_age_secs), false),
-            // One second, or one nanosecond, more: expired.
+            // One second, or the smallest representable step, more: expired.
             (at_unix_secs(now_secs - max_age_secs - 1), true),
-            (
-                at_unix_secs(now_secs - max_age_secs) - Duration::from_nanos(1),
-                true,
-            ),
+            (at_unix_secs(now_secs - max_age_secs) - tick, true),
             // Used now, or in the future: kept.
             (at_unix_secs(now_secs), false),
             (at_unix_secs(now_secs + 1), false),
@@ -2110,11 +2110,14 @@ mod tests {
 
     #[test]
     fn test_glue_expiry_decision_matches_old_predicate_on_random_times() {
+        // Windows' `SystemTime` (FILETIME) ends 910_692_730_085 s after the
+        // epoch, below 2^40, so times are drawn below 2^39 there.
+        let time_bound = if cfg!(windows) { 1 << 39 } else { 1 << 40 };
         let mut rng = Lcg(7);
         for _ in 0..5_000 {
-            let now_secs = rng.below(1 << 40);
+            let now_secs = rng.below(time_bound);
             let evaluated_at = at_unix_secs(now_secs);
-            let last_used_at = at_unix_secs(rng.below(1 << 40))
+            let last_used_at = at_unix_secs(rng.below(time_bound))
                 + Duration::from_nanos(rng.below(2) * rng.below(1_000_000_000));
             let max_age_secs = match rng.below(3) {
                 0 => rng.below(4),
@@ -2139,10 +2142,16 @@ mod tests {
     fn test_glue_stored_unix_secs_is_exact_for_storable_times() {
         let max = crate::verified::storage::MAX_STORABLE_UNIX_SECS;
         for secs in [0, 1, 86_400, 1_700_000_000, max - 1, max] {
-            assert_eq!(
-                CleanupOperations::stored_unix_secs(at_unix_secs(secs)),
-                secs
+            // Windows' `SystemTime` (FILETIME) ends in year 30828 and cannot
+            // represent chrono's maximum; the row decoder rejects such
+            // timestamps there, so they never reach `stored_unix_secs`.
+            let time = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs));
+            assert!(
+                time.is_some() || cfg!(windows),
+                "{secs} must be representable"
             );
+            let Some(time) = time else { continue };
+            assert_eq!(CleanupOperations::stored_unix_secs(time), secs);
         }
         // Times the database never stores map to the epoch rather than
         // panicking.

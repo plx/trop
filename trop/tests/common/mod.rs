@@ -195,24 +195,29 @@ impl Default for ReservationFixture {
 ///
 /// # Arguments
 ///
-/// * `subpath` - A suffix to append to the base unrelated path, making each
-///   test path unique
+/// * `subpath` - A `/`-separated suffix to append to the base unrelated
+///   path, making each test path unique. Its components are joined natively,
+///   so the result is in canonical stored form on every platform (on
+///   Windows a key spelled with `/` separators is not, and cannot be
+///   stored).
 ///
 /// # Examples
 ///
 /// ```no_run
 /// # use common::unrelated_path;
-/// let path = unrelated_path("my_test");
-/// // On Unix: /tmp/my_test
-/// // On Windows: C:\Windows\Temp\my_test
+/// let path = unrelated_path("my_test/nested");
+/// // On Unix: /tmp/my_test/nested
+/// // On Windows: C:\Windows\Temp\my_test\nested
 /// ```
 #[allow(dead_code)]
 pub fn unrelated_path(subpath: &str) -> PathBuf {
-    if cfg!(windows) {
-        PathBuf::from(format!("C:\\Windows\\Temp\\{subpath}"))
+    let mut path = PathBuf::from(if cfg!(windows) {
+        r"C:\Windows\Temp"
     } else {
-        PathBuf::from(format!("/tmp/{subpath}"))
-    }
+        "/tmp"
+    });
+    path.extend(subpath.split('/'));
+    path
 }
 
 /// Creates a reservation by planning and executing the reserve operation.
