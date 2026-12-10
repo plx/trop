@@ -212,7 +212,11 @@ pub fn invalid_log_mode(log_mode: Option<&str>) -> bool {
 ///
 /// `rest` is the part of `path` below `home`, shown as a native path
 /// (`Path::display`), so it uses the platform's separator: `~/src/x` on
-/// Unix but `~/src\x` on Windows. Only the `~/` lead-in is fixed.
+/// Unix but `~/src\x` on Windows. Only the `~/` lead-in is fixed. `rest` is
+/// rebuilt from the components, so for a natively spelled path (as stored
+/// paths are) it matches `path.strip_prefix(home)` shown the same way, while
+/// `strip_prefix` would keep a non-native spelling as written (`a//b/./c`,
+/// or a `/`-separated `a/b` on Windows).
 ///
 /// # Examples
 ///
@@ -426,7 +430,8 @@ mod tests {
 
     /// Runs on every platform: `/`-separated inputs parse into the same
     /// components on Unix and Windows, and the expected remainder is built
-    /// natively because it is shown with the platform's separator.
+    /// natively because it is shown with the platform's separator. The
+    /// `strip_prefix` agreement check uses natively joined inputs.
     #[test]
     fn home_relative_display_is_component_wise() {
         let home = Path::new("/home/al");
@@ -444,15 +449,24 @@ mod tests {
             home_relative_display(Path::new("/usr/bin"), Path::new("/")),
             below(&["usr", "bin"])
         );
-        // The shortened form agrees with `Path::strip_prefix`.
-        for path in ["/home/al/a", "/home/al/a/b/c", "/home/alx", "/home/al"] {
-            let path = Path::new(path);
-            // Exactly the shortening `trop list` used before.
+        // The shortened form agrees with `Path::strip_prefix`, exactly the
+        // shortening `trop list` used before, for natively spelled paths
+        // (stored paths are). The inputs are joined natively because
+        // `strip_prefix` returns the rest as written: for
+        // "/home/al/a/b/c" it would give `a/b/c` on Windows, where
+        // `home_relative_display` shows `a\b\c`. On Unix the inputs are
+        // "/home/al/a", "/home/al/a/b/c", "/home/alx" and "/home/al".
+        for path in [
+            home.join("a"),
+            home.join("a").join("b").join("c"),
+            PathBuf::from("/home/alx"),
+            home.to_path_buf(),
+        ] {
             let expected = path
                 .strip_prefix(home)
                 .ok()
                 .map(|rest| format!("~/{}", rest.display()));
-            assert_eq!(home_relative_display(path, home), expected, "{path:?}");
+            assert_eq!(home_relative_display(&path, home), expected, "{path:?}");
         }
     }
 }

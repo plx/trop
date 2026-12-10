@@ -21,9 +21,12 @@ use std::path::Path;
 /// trop stores the normalized spelling of an explicit path, so the lookup
 /// key is normalized too. On Unix the temporary-directory paths here are
 /// already normalized; on Windows normalization re-spells the `/` that
-/// `create_dir("w/a")` leaves inside a joined path as `\`.
+/// `create_dir("w/a")` leaves inside a joined path as `\`. Outside Windows
+/// the key must be the path exactly as passed to `--path`, so the stored
+/// spelling is still checked directly there.
 fn port_at(env: &TestEnv, path: &Path) -> Option<u16> {
     let key = trop::path::normalize::normalize(path).unwrap();
+    assert!(cfg!(windows) || key == path, "{path:?} -> {key:?}");
     let connection = Connection::open(env.data_dir.join("trop.db")).unwrap();
     connection
         .query_row(

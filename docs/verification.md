@@ -1275,7 +1275,8 @@ kernels may make.
   back the path, and two paths with the same rest are the same path. `trop
   list` shows `~/` for the home directory itself and `~/rest` below it, as
   before; a test checks agreement with the previous `Path::strip_prefix`
-  formatting.
+  formatting for natively spelled paths (as stored paths are; `strip_prefix`
+  keeps a non-native spelling of the rest as written).
 
 ### `verified::reserve` — single-reservation decisions
 

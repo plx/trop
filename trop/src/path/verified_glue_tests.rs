@@ -547,9 +547,29 @@ fn canonicalize_existing_cannot_step_over_parent_components() {
         // itself names the temporary directory and the full
         // canonicalization succeeds. Elsewhere `..` cannot step over a
         // missing component.
-        assert_eq!(
-            result.unwrap(),
-            (std::fs::canonicalize(dir.path()).unwrap(), None)
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(result.unwrap(), (canonical.clone(), None));
+        // A verbatim path (`fs::canonicalize` returns one) turns that
+        // normalization off, so the walk's refusal to step over `..` is
+        // still exercised here. `std` parses `..` as a parent component even
+        // in a verbatim path, but `PathBuf::push` drops it from one, so the
+        // text is appended directly. The open fails at `missing`.
+        let mut verbatim = canonical.into_os_string();
+        verbatim.push(r"\missing\..");
+        let verbatim = PathBuf::from(verbatim);
+        assert!(
+            matches!(
+                verbatim.components().next_back(),
+                Some(Component::ParentDir)
+            ),
+            "{verbatim:?}"
+        );
+        assert!(
+            matches!(
+                canonicalize_existing(&verbatim),
+                Err(Error::InvalidPath { .. })
+            ),
+            "{verbatim:?}"
         );
     } else {
         assert!(matches!(result, Err(Error::InvalidPath { .. })));
