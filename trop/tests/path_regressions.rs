@@ -1,10 +1,15 @@
 //! Regression tests for path-handling bugs fixed with the verified path
 //! kernels. Each test fails on the implementation that preceded them.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+// Only the Unix-only tests below build `PathBuf`s and `NormalizedPath`s.
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use trop::path::normalize::{expand_tilde, normalize};
-use trop::path::{NormalizedPath, PathProvenance, PathRelationship};
+use trop::path::PathRelationship;
+#[cfg(unix)]
+use trop::path::{NormalizedPath, PathProvenance};
 
 /// `~//etc/foo` used to expand to `/etc/foo`: joining an absolute remainder
 /// onto the home directory replaced it.

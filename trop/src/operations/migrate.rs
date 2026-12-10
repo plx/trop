@@ -901,7 +901,9 @@ mod tests {
         execute_migrate(&plan, db)
     }
 
-    #[cfg(unix)]
+    // Not Unix-only: besides the Unix-only database tests below, the
+    // hand-built-plan tests use it, and those never rebase or store a path
+    // (`/w/...` is only a label there), so they run on every platform.
     fn options(from: &str, to: &str) -> MigrateOptions {
         MigrateOptions::new(PathBuf::from(from), PathBuf::from(to)).with_allow_unrelated_path(true)
     }
@@ -1210,6 +1212,7 @@ mod tests {
         assert_eq!(count, 2);
     }
 
+    #[cfg(unix)]
     fn two_connections() -> (tempfile::TempDir, Database, Database) {
         let directory = tempfile::tempdir().unwrap();
         let config = crate::DatabaseConfig::new(directory.path().join("race.db"));

@@ -327,9 +327,14 @@ fn list_table_keeps_each_reservation_on_one_line() {
     assert!(info.contains("Task: \"t\\tx\"\n"), "{info}");
 }
 
-/// `trop list` shortens paths under `HOME` component by component, and shows
-/// the home directory itself as `~/` (as it always has); a sibling that
-/// merely shares the home directory's text as a prefix is not shortened.
+/// `trop list` shortens paths under the home directory component by
+/// component, and shows the home directory itself as `~/` (as it always
+/// has); a sibling that merely shares the home directory's text as a prefix
+/// is not shortened.
+///
+/// The home directory is set through both `HOME` and `USERPROFILE`: the
+/// `home` crate behind the shortening reads `HOME` on Unix but `USERPROFILE`
+/// on Windows.
 #[test]
 fn list_shortens_home_paths_component_wise() {
     let env = TestEnv::new();
@@ -340,6 +345,7 @@ fn list_shortens_home_paths_component_wise() {
         let output = env
             .command()
             .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .args(["reserve", "--allow-unrelated-path", "--path"])
             .arg(path)
             .output()
@@ -349,6 +355,7 @@ fn list_shortens_home_paths_component_wise() {
     let output = env
         .command()
         .env("HOME", &home)
+        .env("USERPROFILE", &home)
         .arg("list")
         .output()
         .unwrap();

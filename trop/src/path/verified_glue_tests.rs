@@ -7,12 +7,15 @@
 //! module keeps the pre-kernel implementations so that every intended
 //! behavior change is pinned and every other behavior is shown unchanged.
 
+// `env` and the canonical-form items serve only the Unix-only tests below.
+#[cfg(unix)]
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
 use super::canonicalize::canonicalize_existing;
 use super::normalize::{expand_tilde, normalize, resolve_components};
 use super::relationship::PathRelationship;
+#[cfg(unix)]
 use super::{is_canonical_absolute, NormalizedPath, PathProvenance};
 use crate::error::Error;
 
