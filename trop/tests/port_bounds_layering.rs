@@ -832,6 +832,11 @@ const GROUP_AT_6000: &str = "reservations:\n  base: 6000\n  services:\n    web:\
 fn group_base_is_checked_against_the_configured_range() {
     let temp = TempDir::new().unwrap();
     let dir = temp.path();
+    // Discovery canonicalizes the working directory, so errors name the
+    // physical file. The temporary directory may be reached through a
+    // symbolic link (macOS: /var -> /private/var) or another spelling
+    // (Windows: \\?\ prefix, long names); on Linux this is `dir` itself.
+    let canonical_dir = dir.canonicalize().unwrap();
     let data_dir = dir.join("data");
     fs::create_dir_all(&data_dir).unwrap();
     let builder = || {
@@ -872,10 +877,6 @@ fn group_base_is_checked_against_the_configured_range() {
         "validation error for 'reservations.base': \
          Base port 6000 must be within port range 6100..6200"
     );
-
-    // Discovery names files under the canonical working directory (on
-    // macOS `/var` is `/private/var`; on Windows the path is verbatim).
-    let canonical_dir = dir.canonicalize().unwrap();
 
     // A higher file that moves the range is named, although the base is
     // declared by trop.yaml (which is valid on its own).
