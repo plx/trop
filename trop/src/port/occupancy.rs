@@ -171,9 +171,9 @@ fn scan_range<T>(range: &PortRange, inspect: impl Fn(Port) -> Result<Option<T>>)
 /// `check_all_interfaces` is enabled, a wildcard-address probe is added for
 /// every enabled pair. Successful binds are immediately closed. An
 /// `AddrInUse` result means occupied, and so does a Windows bind refused with
-/// `WSAEACCES` (see [`bind_error_is_in_use`]); any other system error is
-/// returned with probe context so callers can fail closed without losing the
-/// diagnostic.
+/// `WSAEACCES` (another account's or an exclusive socket holds the port, or
+/// the port is in an excluded range); any other system error is returned with
+/// probe context so callers can fail closed without losing the diagnostic.
 ///
 /// # Examples
 ///
@@ -497,15 +497,19 @@ const WSAEACCES: i32 = 10013;
 /// whether the bind ran on Windows; production passes `cfg!(windows)`).
 ///
 /// `AddrInUse` does on every platform. On Windows a bind refused with
-/// `WSAEACCES` does too. Windows answers it when another socket holds the
-/// port exclusively (`SO_EXCLUSIVEADDRUSE`, as system services such as the
-/// mDNS responder on UDP 5353 do) or when the port lies in a range the
-/// system has excluded from use (`netsh int ipv4 show excludedportrange`).
-/// Either way no application can bind the port, so it is treated as occupied
+/// `WSAEACCES` does too. Windows refuses a default bind of a specific address
+/// (trop's localhost probe) with it when a socket owned by another account is
+/// bound to the port's wildcard address, whatever options that socket set (as
+/// the mDNS responder's service account holds UDP 5353); when a socket holds
+/// the port with `SO_EXCLUSIVEADDRUSE`; and when the port lies in a range the
+/// system has excluded from use (`netsh int ipv4 show excludedportrange`). In
+/// each case a default bind of the port is refused (and any such listener
+/// also receives loopback traffic), so the port is treated as occupied
 /// (skipped by allocation, reported by `scan`) rather than as a failed check,
-/// as the conservative-allocation rule asks. Elsewhere `EACCES` means a
-/// privileged port, which says nothing about occupancy, so it stays a probe
-/// failure, as does every other error.
+/// as the conservative-allocation rule asks. `report_with` logs each such
+/// refusal at debug level (`--verbose`), so its cause stays visible.
+/// Elsewhere `EACCES` means a privileged port, which says nothing about
+/// occupancy, so it stays a probe failure, as does every other error.
 fn bind_error_is_in_use(error: &io::Error, windows: bool) -> bool {
     error.kind() == io::ErrorKind::AddrInUse || (windows && error.raw_os_error() == Some(WSAEACCES))
 }
@@ -600,10 +604,16 @@ impl SystemOccupancyChecker {
         // The kernel never re-enters the oracle, so the borrow cannot clash.
         let run_probe = RefCell::new(run_probe);
         let outcome = |probe: kernel::Probe| {
+            let probe = OccupancyProbe::new(port, probe);
             let mut run_probe = run_probe.borrow_mut();
-            match (*run_probe)(&OccupancyProbe::new(port, probe)) {
+            match (*run_probe)(&probe) {
                 Ok(()) => kernel::ProbeOutcome::Free,
                 Err(error) if bind_error_is_in_use(&error, cfg!(windows)) => {
+                    if error.kind() != io::ErrorKind::AddrInUse {
+                        // A refusal (Windows `WSAEACCES`), not a conflict:
+                        // keep its cause visible under `--verbose`.
+                        log::debug!("{probe} was refused ({error}); counting the port as occupied");
+                    }
                     kernel::ProbeOutcome::InUse
                 }
                 Err(error) => kernel::ProbeOutcome::Failed(error),
@@ -646,7 +656,8 @@ impl SystemOccupancyChecker {
     /// # Errors
     ///
     /// Returns an error when an enabled bind probe fails for a reason that
-    /// does not show the port occupied (see [`bind_error_is_in_use`]).
+    /// does not show the port occupied (`AddrInUse`, or on Windows a bind
+    /// refused with `WSAEACCES`).
     pub fn inspect_port(
         &self,
         port: Port,
@@ -667,7 +678,8 @@ impl SystemOccupancyChecker {
     /// # Errors
     ///
     /// Returns an error when any enabled bind probe fails for a reason that
-    /// does not show the port occupied (see [`bind_error_is_in_use`]).
+    /// does not show the port occupied (`AddrInUse`, or on Windows a bind
+    /// refused with `WSAEACCES`).
     pub fn find_occupied_reports(
         &self,
         range: &PortRange,

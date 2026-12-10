@@ -638,7 +638,11 @@ Also test:
 - ephemeral bind failures unrelated to `AddrInUse`.
 
 Probe errors must fail closed for allocation and remain distinguishable in
-diagnostic output. Unsupported IPv6 must not cause every port to appear
+diagnostic output. One deliberate exception: on Windows a bind refused with
+`WSAEACCES` (another account's or an exclusive socket holds the port, or the
+port is in an excluded range) marks the port occupied, so allocation skips it
+as the specification's conservative "port possibly occupied" rule asks;
+`--verbose` logs each such refusal. Unsupported IPv6 must not cause every port to appear
 occupied when IPv4 remains usable.
 
 For `scan`, independently establish listeners and verify the exact reported

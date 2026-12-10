@@ -2062,15 +2062,10 @@ fn test_scan_output_formats() {
 fn test_scan_uses_config_range() {
     let env = TestEnv::new();
 
-    // This test covers range fallback, not the host's socket inventory. Keep
-    // it deterministic when the default range contains a platform-reserved
-    // port whose bind fails closed.
-    fs::create_dir_all(&env.data_dir).expect("Failed to create test data directory");
-    fs::write(
-        env.data_dir.join("config.yaml"),
-        "occupancy_check:\n  skip: true\n",
-    )
-    .expect("Failed to write test configuration");
+    // `scan` always probes (it ignores the global `occupancy_check.skip`), so
+    // this scans the host's real default range. On Windows that range holds
+    // UDP 5353, which the mDNS responder owns: its bind is refused with
+    // WSAEACCES, which counts as occupied, so the scan still succeeds.
 
     // Scan without specifying range (should use defaults)
     let output = env

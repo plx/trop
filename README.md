@@ -56,10 +56,15 @@ IPv6-only socket option before binding so platform dual-stack defaults do not
 make an IPv6 probe also claim IPv4. Windows wildcard probes also request
 exclusive address use so its permissive default binding rules cannot hide a
 listener on a specific interface. A bind conflict marks the port occupied.
-Unsupported families, permission failures, and other unexpected socket errors
-are reported with the failed protocol, family, scope, and address. A failed
-probe stops allocation with that error: trop never hands out a port whose
-check did not complete, and it does not skip to the next port. On hosts
+On Windows, a bind refused with `WSAEACCES` also marks the port occupied:
+Windows refuses it when another account's socket holds the port's wildcard
+address (as the mDNS responder holds UDP 5353), when a socket holds the port
+exclusively, or when the port lies in an excluded port range, so the port
+cannot be handed out (`--verbose` logs each such refusal). Unsupported
+families, other permission failures, and other unexpected socket errors are
+reported with the failed protocol, family, scope, and address. A failed probe
+stops allocation with that error: trop never hands out a port whose check did
+not complete, and it does not skip to the next port. On hosts
 without a protocol or address family, skip its probes (for example
 `--skip-ipv6`).
 

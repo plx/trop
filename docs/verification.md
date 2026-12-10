@@ -159,6 +159,11 @@ trusted base too, and names the specific facts.
   - the WAL attempt closure decides whether an error is lock contention
     (retried) or a failure (`sqlite_error_is_lock_contention`, see
     `verified::wal`);
+  - the occupancy probe closure decides which bind errors show a port
+    occupied (`bind_error_is_in_use`: `AddrInUse`, and on Windows a bind
+    refused with `WSAEACCES`) and which are probe failures (see
+    `verified::occupancy`), pinned by
+    `test_bind_error_is_in_use_classification`;
   - the symlink step closure decides whether a state is a link and where it
     points, joining a relative target lexically onto the link's parent (see
     `verified::symlink`);
@@ -717,7 +722,8 @@ number of calls):
 - The call order: probes in matrix order, ports in ascending order.
 - That nothing runs after the first failure.
 - The glue mappings above (covered by exhaustive tests over all 729 settings
-  and all 32 flag combinations).
+  and all 32 flag combinations; the bind-error classification by
+  `test_bind_error_is_in_use_classification`).
 
 The first three are pinned by call-recording and call-counting tests in
 `trop/src/port/occupancy.rs`:

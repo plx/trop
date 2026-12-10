@@ -152,10 +152,9 @@ fn test_toctou_port_availability() {
     if !failures.is_empty() {
         for result in failures {
             let stderr = String::from_utf8_lossy(&result.stderr);
-            // Exhaustion is the usual outcome. On Windows, racing exclusive
-            // bind probes can instead report WSAEACCES; the occupancy contract
-            // requires that uncertain result to fail closed with its
-            // actionable probe diagnostic.
+            // Exhaustion is the usual outcome. Occupancy probes are skipped
+            // here; should a probe ever run and fail, the occupancy contract
+            // requires it to fail closed with its actionable probe diagnostic.
             assert!(
                 stderr.contains("No available ports")
                     || stderr.contains("exhausted")
@@ -389,9 +388,9 @@ fn test_group_reservation_atomicity() {
         .unwrap();
 
     // Configure very small port range (6 ports total). Occupancy probes are
-    // skipped: this test is about the database, and a host that cannot bind
-    // one of these ports (on Windows, a port in an excluded range answers
-    // WSAEACCES) would fail the probe closed and refuse every reservation.
+    // skipped: this test is about the database, so it must not depend on
+    // which of these ports the host can bind (a port the host holds or has
+    // excluded counts as occupied and would shrink the pool).
     let config_path = data_dir.join("config.yaml");
     std::fs::write(
         &config_path,
