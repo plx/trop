@@ -507,17 +507,44 @@ mod tests {
         assert!(!is_in_memory(
             &Connection::open(dir.path().join("file.db")).unwrap()
         ));
-        // rusqlite cannot report a file name that is not UTF-8 (`None`): it
-        // still names a file, so `memory` must not be accepted for it.
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let name = std::ffi::OsStr::from_bytes(b"non\xffutf8.db");
-            let conn = Connection::open(dir.path().join(name)).unwrap();
-            assert_eq!(conn.path(), None);
-            assert!(!is_in_memory(&conn));
-            enable_wal_with_retry(&conn, Duration::from_millis(250)).unwrap();
+    }
+
+    /// rusqlite cannot report a file name that is not UTF-8 (`None`): it
+    /// still names a file, so `memory` must not be accepted for it.
+    ///
+    /// Not every filesystem can hold such a name, so the fixture is probed
+    /// first. Linux's native filesystems (ext4, tmpfs, btrfs, ...) accept
+    /// every byte but `/` and NUL, so on Linux the fixture must exist and
+    /// every assertion runs. Elsewhere the filesystem may refuse it (APFS and
+    /// HFS+ on macOS require UTF-8 names), and the test then has nothing to
+    /// check. Windows names are UTF-16 and cannot spell the byte `0xFF`.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_that_is_not_utf8_is_not_in_memory() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempdir().unwrap();
+        let path = dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"non\xffutf8.db"));
+        match std::fs::File::create(&path) {
+            // Remove the probe so that SQLite creates the database itself.
+            Ok(_) => std::fs::remove_file(&path).unwrap(),
+            Err(error) if cfg!(target_os = "linux") => {
+                panic!("Linux must accept the non-UTF-8 file name {path:?}: {error}")
+            }
+            Err(error) => {
+                eprintln!(
+                    "skipping: this filesystem refuses the non-UTF-8 file name {path:?} \
+                     ({error}), so no such database can exist here"
+                );
+                return;
+            }
         }
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(conn.path(), None);
+        assert!(!is_in_memory(&conn));
+        enable_wal_with_retry(&conn, Duration::from_millis(250)).unwrap();
     }
 
     #[test]
