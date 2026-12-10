@@ -69,9 +69,9 @@ fn chrono_max_secs() -> i128 {
 /// [`instant`] for an instant within (or just beyond) chrono's range.
 ///
 /// Every Unix `SystemTime` holds these. Windows' `SystemTime` is a FILETIME
-/// (an `i64` count of 100 ns intervals since 1601), which spans only about
-/// years -27000 to 30828, so there an unrepresentable instant is `None` and
-/// the caller skips it.
+/// (a count of 100 ns intervals since 1601-01-01) and holds only instants
+/// from 1601 to the year 30828, so there an unrepresentable instant is `None`
+/// and the caller skips it.
 fn instant_in_range(secs: i128, nanos: u32) -> Option<SystemTime> {
     let time = instant(secs, nanos);
     assert!(
@@ -187,22 +187,39 @@ fn fractions_round_down() {
 
 /// Every day of a full 400-year cycle on both sides of the epoch, at its
 /// first and last instant.
+///
+/// The earlier cycle starts in 1570, before Windows' `SystemTime` begins
+/// (1601), so there its first 31 years are skipped. The later cycle (to
+/// 2370) runs everywhere.
 #[test]
 fn every_day_of_two_cycles() {
     for day in -146_097i128..=146_097 {
-        assert_matches_chrono(day * 86_400, 0);
-        assert_matches_chrono(day * 86_400 + 86_399, 999_999_999);
+        for (secs, nanos) in [(day * 86_400, 0), (day * 86_400 + 86_399, 999_999_999)] {
+            let representable = instant(secs, nanos).is_some();
+            assert!(
+                representable || (cfg!(windows) && day < 0),
+                "secs {secs} nanos {nanos} must be representable"
+            );
+            if representable {
+                assert_matches_chrono(secs, nanos);
+            }
+        }
     }
 }
 
-/// Fixed-width text sorts like time for years `0..=9999`.
+/// Fixed-width text sorts like time for years `0..=9999` (on Windows, from
+/// 1601, where its `SystemTime` begins).
 #[test]
 fn text_order_is_time_order() {
-    let mut previous = format_utc_timestamp(instant(-62_167_219_200, 0).unwrap());
-    let mut secs = -62_167_219_200i128;
-    while secs < 253_402_300_799 {
+    let end = 253_402_300_799i128;
+    // Year 0 wherever `SystemTime` reaches it (every Unix: there
+    // `representable_chrono_secs` is chrono's whole range).
+    let start = (-62_167_219_200i128).max(*representable_chrono_secs().start());
+    let mut previous = format_utc_timestamp(instant(start, 0).unwrap());
+    let mut secs = start;
+    while secs < end {
         secs += 7_777_777;
-        let current = format_utc_timestamp(instant(secs.min(253_402_300_799), 0).unwrap());
+        let current = format_utc_timestamp(instant(secs.min(end), 0).unwrap());
         assert_eq!(current.len(), 19);
         assert!(previous < current, "{previous} !< {current}");
         previous = current;

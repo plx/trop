@@ -372,8 +372,9 @@ fn test_cleanup_during_active_reservations() {
 /// No partial allocations (1..N-1 ports) should ever occur.
 ///
 /// **Implementation notes:**
-/// - Configures a very small port range (60000-60005 = 6 ports)
-/// - Creates 2 individual reservations to fragment the pool
+/// - Configures a very small port range (60000-60005 = 6 ports) and skips
+///   occupancy probes, so the result does not depend on the host's sockets
+/// - Creates 2 individual reservations to fragment the pool (each must succeed)
 /// - Attempts to reserve a group of 10 (which cannot fit)
 /// - Verifies the group reservation fails
 /// - Verifies NO partial group reservations exist in the database
@@ -387,35 +388,37 @@ fn test_group_reservation_atomicity() {
         .status()
         .unwrap();
 
-    // Configure very small port range (6 ports total)
+    // Configure very small port range (6 ports total). Occupancy probes are
+    // skipped: this test is about the database, and a host that cannot bind
+    // one of these ports (on Windows, a port in an excluded range answers
+    // WSAEACCES) would fail the probe closed and refuse every reservation.
     let config_path = data_dir.join("config.yaml");
-    std::fs::write(&config_path, "ports:\n  min: 60000\n  max: 60005\n").unwrap();
+    std::fs::write(
+        &config_path,
+        "ports:\n  min: 60000\n  max: 60005\noccupancy_check:\n  skip: true\n",
+    )
+    .unwrap();
 
     // Reserve 2 individual ports to fragment the pool
     // This leaves only 4 ports available
-    trop_cmd()
-        .args([
-            "--data-dir",
-            data_dir.to_str().unwrap(),
-            "reserve",
-            "--path",
-            "/tmp/frag-1",
-            "--allow-unrelated-path",
-        ])
-        .status()
-        .unwrap();
-
-    trop_cmd()
-        .args([
-            "--data-dir",
-            data_dir.to_str().unwrap(),
-            "reserve",
-            "--path",
-            "/tmp/frag-2",
-            "--allow-unrelated-path",
-        ])
-        .status()
-        .unwrap();
+    for path in ["/tmp/frag-1", "/tmp/frag-2"] {
+        let output = trop_cmd()
+            .args([
+                "--data-dir",
+                data_dir.to_str().unwrap(),
+                "reserve",
+                "--path",
+                path,
+                "--allow-unrelated-path",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "reserving {path} must succeed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     // Note: reserve-group expects a config file path as an argument, not a --path flag
     // We need to create a group config file for this test
