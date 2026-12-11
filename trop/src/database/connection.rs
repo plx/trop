@@ -507,17 +507,51 @@ mod tests {
         assert!(!is_in_memory(
             &Connection::open(dir.path().join("file.db")).unwrap()
         ));
-        // rusqlite cannot report a file name that is not UTF-8 (`None`): it
-        // still names a file, so `memory` must not be accepted for it.
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let name = std::ffi::OsStr::from_bytes(b"non\xffutf8.db");
-            let conn = Connection::open(dir.path().join(name)).unwrap();
-            assert_eq!(conn.path(), None);
-            assert!(!is_in_memory(&conn));
-            enable_wal_with_retry(&conn, Duration::from_millis(250)).unwrap();
+    }
+
+    /// rusqlite cannot report a file name that is not UTF-8 (`None`): it
+    /// still names a file, so `memory` must not be accepted for it.
+    ///
+    /// Not every filesystem can hold such a name, so the fixture is probed
+    /// first. Linux's native filesystems (ext4, tmpfs, btrfs, ...) accept
+    /// every byte but `/` and NUL, so on Linux the fixture must exist and
+    /// every assertion runs. On other Unix systems the filesystem may refuse
+    /// the name itself: APFS on macOS answers `EILSEQ` and HFS+ answers
+    /// `EINVAL`, because both require UTF-8 names. Only that refusal skips
+    /// the test; any other error (permissions, a read-only or full
+    /// filesystem, too many open files) fails it on every platform.
+    ///
+    /// Not compiled on Windows: there rusqlite refuses to open a path that is
+    /// not UTF-8 (`Error::InvalidPath`), so a connection whose file name it
+    /// cannot report cannot exist.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_that_is_not_utf8_is_not_in_memory() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempdir().unwrap();
+        let path = dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"non\xffutf8.db"));
+        match std::fs::File::create(&path) {
+            // Remove the probe so that SQLite creates the database itself.
+            Ok(_) => std::fs::remove_file(&path).unwrap(),
+            Err(error)
+                if !cfg!(target_os = "linux")
+                    && matches!(error.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)) =>
+            {
+                eprintln!(
+                    "skipping: this filesystem refuses the non-UTF-8 file name {path:?} \
+                     ({error}), so no such database can exist here"
+                );
+                return;
+            }
+            Err(error) => panic!("cannot create the non-UTF-8 file name {path:?}: {error}"),
         }
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(conn.path(), None);
+        assert!(!is_in_memory(&conn));
+        enable_wal_with_retry(&conn, Duration::from_millis(250)).unwrap();
     }
 
     #[test]
