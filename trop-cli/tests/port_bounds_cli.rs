@@ -260,10 +260,15 @@ fn group_base_error_names_the_file_that_moved_the_range() {
     let output = trop_in(&env, &dir, &["list"], &[]);
     assert_eq!(output.status.code(), Some(7), "{}", stderr(&output));
     let text = stderr(&output);
+    // Discovery canonicalizes the working directory, so the error names the
+    // physical file. The temporary directory may be reached through a
+    // symbolic link (macOS: /var -> /private/var) or another spelling
+    // (Windows: \\?\ prefix, long names); on Linux the spellings agree.
+    let local = fs::canonicalize(dir.join("trop.local.yaml")).unwrap();
     assert!(
         text.contains(&format!(
             "'reservations.base ({})': Base port 6000 must be within port range 6500..7000",
-            dir.join("trop.local.yaml").display()
+            local.display()
         )),
         "{text}"
     );

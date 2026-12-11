@@ -2786,7 +2786,11 @@ Glue: `trop/src/database/connection.rs` (`enable_wal_with_retry`,
     temporary database reports `delete`.
   - Read-only opens and `Database::validate` never run the pragma.
   - Only an empty file name counts as in memory (`is_in_memory`). A name
-    rusqlite cannot report (not UTF-8) counts as a file.
+    rusqlite cannot report (not UTF-8) counts as a file. That case is tested
+    wherever the filesystem can hold such a name: required on Linux; on other
+    Unix systems it runs when the filesystem accepts the name (APFS and HFS+
+    on macOS refuse it, so it is skipped there); not applicable on Windows,
+    where rusqlite cannot open such a path.
 - `enable_wal` drives four oracles: the clock (ns since the start), `PRAGMA
   busy_timeout`, `PRAGMA journal_mode = WAL`, and a pause.
   - Every call takes a ticket and returns the next one.
