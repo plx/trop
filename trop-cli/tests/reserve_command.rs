@@ -17,7 +17,8 @@ use assert_cmd::Command;
 use common::{create_directory_symlink, parse_port, TestEnv};
 use predicates::prelude::*;
 use serde_json::Value;
-use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, UdpSocket};
 use std::path::Path;
 use std::process::Command as ProcessCommand;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -118,6 +119,33 @@ fn make_single_reservation_expired(env: &TestEnv) {
     set_single_reservation_timestamps(env, expired, expired);
 }
 
+/// Whether every default occupancy probe trop runs (TCP and UDP on
+/// `127.0.0.1` and `::1`) would find `port` free right now.
+///
+/// Checking TCP/IPv4 alone is not enough: ports next to an ephemeral port lie
+/// in the host's dynamic range, where other processes hold UDP and IPv6
+/// sockets. On Windows such a socket can also refuse the bind with
+/// `WSAEACCES` (`PermissionDenied`), which trop counts as occupied. A
+/// loopback family the host lacks (no IPv6) counts as free.
+fn port_is_free_for_default_probes(port: u16) -> bool {
+    fn free<T>(bound: std::io::Result<T>, family_required: bool) -> bool {
+        match bound {
+            Ok(_) => true,
+            Err(error) => {
+                !family_required
+                    && !matches!(
+                        error.kind(),
+                        ErrorKind::AddrInUse | ErrorKind::PermissionDenied
+                    )
+            }
+        }
+    }
+    free(TcpListener::bind((Ipv4Addr::LOCALHOST, port)), true)
+        && free(UdpSocket::bind((Ipv4Addr::LOCALHOST, port)), true)
+        && free(TcpListener::bind((Ipv6Addr::LOCALHOST, port)), false)
+        && free(UdpSocket::bind((Ipv6Addr::LOCALHOST, port)), false)
+}
+
 fn occupied_port_with_free_neighbor() -> (TcpListener, u16) {
     loop {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -132,22 +160,26 @@ fn occupied_port_with_free_neighbor() -> (TcpListener, u16) {
             .flatten()
             .filter(|candidate| *candidate > 1024)
         {
-            if let Ok(probe) = TcpListener::bind((Ipv4Addr::LOCALHOST, candidate)) {
-                drop(probe);
+            if port_is_free_for_default_probes(candidate) {
                 return (listener, candidate);
             }
         }
     }
 }
 
+/// Two adjacent ports that every default probe finds free.
 fn adjacent_available_ports() -> (u16, u16) {
-    let (listener, neighbor) = occupied_port_with_free_neighbor();
-    let formerly_occupied = listener
-        .local_addr()
-        .expect("Failed to inspect test port")
-        .port();
-    drop(listener);
-    (neighbor, formerly_occupied)
+    loop {
+        let (listener, neighbor) = occupied_port_with_free_neighbor();
+        let formerly_occupied = listener
+            .local_addr()
+            .expect("Failed to inspect test port")
+            .port();
+        drop(listener);
+        if port_is_free_for_default_probes(formerly_occupied) {
+            return (neighbor, formerly_occupied);
+        }
+    }
 }
 
 fn udp_ipv4_listener_with_tcp_free() -> UdpSocket {

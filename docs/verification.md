@@ -159,6 +159,11 @@ trusted base too, and names the specific facts.
   - the WAL attempt closure decides whether an error is lock contention
     (retried) or a failure (`sqlite_error_is_lock_contention`, see
     `verified::wal`);
+  - the occupancy probe closure decides which bind errors show a port
+    occupied (`bind_error_is_in_use`: `AddrInUse`, and on Windows a bind
+    refused with `WSAEACCES`) and which are probe failures (see
+    `verified::occupancy`), pinned by
+    `test_bind_error_is_in_use_classification`;
   - the symlink step closure decides whether a state is a link and where it
     points, joining a relative target lexically onto the link's parent (see
     `verified::symlink`);
@@ -663,11 +668,13 @@ Glue: `trop/src/port/occupancy.rs`:
 `OccupancyCheckConfig::from(&OccupancyConfig)` and the `flags`/`from_flags`
 field copies; `OccupancyProbe::new` (kernel `Probe` to `127.0.0.1` / `0.0.0.0`
 / `::1` / `::` plus the port); `SystemOccupancyChecker::report_with`
-(classifies each bind `io::Result`: `Ok` is `Free`, `AddrInUse` is `InUse`, any
-other error is `Failed(error)`, and the `FnMut` runner is wrapped in a
-`RefCell`); `scan_range` (`Port` <-> `u16`); `MockOccupancyChecker`;
-`OccupancyOwner::refresh_status`. Socket binds, error-kind classification, and
-owner lookups stay outside the kernel.
+(classifies each bind `io::Result`: `Ok` is `Free`; `AddrInUse`, and on Windows
+a bind refused with `WSAEACCES` (the port is held exclusively by another
+socket, as the mDNS responder holds UDP 5353, or excluded by the system), is
+`InUse` (`bind_error_is_in_use`); any other error is `Failed(error)`; and the
+`FnMut` runner is wrapped in a `RefCell`); `scan_range` (`Port` <-> `u16`);
+`MockOccupancyChecker`; `OccupancyOwner::refresh_status`. Socket binds,
+error-kind classification, and owner lookups stay outside the kernel.
 
 - `effective_occupancy_flags`: each skip flag is on exactly when the global
   `skip` or its own setting is `Some(true)`. `None` and `Some(false)` both mean
@@ -715,7 +722,8 @@ number of calls):
 - The call order: probes in matrix order, ports in ascending order.
 - That nothing runs after the first failure.
 - The glue mappings above (covered by exhaustive tests over all 729 settings
-  and all 32 flag combinations).
+  and all 32 flag combinations; the bind-error classification by
+  `test_bind_error_is_in_use_classification`).
 
 The first three are pinned by call-recording and call-counting tests in
 `trop/src/port/occupancy.rs`:
@@ -1275,7 +1283,8 @@ kernels may make.
   back the path, and two paths with the same rest are the same path. `trop
   list` shows `~/` for the home directory itself and `~/rest` below it, as
   before; a test checks agreement with the previous `Path::strip_prefix`
-  formatting.
+  formatting for natively spelled paths (as stored paths are; `strip_prefix`
+  keeps a non-native spelling of the rest as written).
 
 ### `verified::reserve` — single-reservation decisions
 

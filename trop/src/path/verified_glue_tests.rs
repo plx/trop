@@ -7,12 +7,15 @@
 //! module keeps the pre-kernel implementations so that every intended
 //! behavior change is pinned and every other behavior is shown unchanged.
 
+// `env` and the canonical-form items serve only the Unix-only tests below.
+#[cfg(unix)]
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
 use super::canonicalize::canonicalize_existing;
 use super::normalize::{expand_tilde, normalize, resolve_components};
 use super::relationship::PathRelationship;
+#[cfg(unix)]
 use super::{is_canonical_absolute, NormalizedPath, PathProvenance};
 use crate::error::Error;
 
@@ -537,10 +540,40 @@ fn canonicalize_existing_matches_legacy_on_edge_cases() {
 fn canonicalize_existing_cannot_step_over_parent_components() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("missing").join("..");
-    assert!(matches!(
-        canonicalize_existing(&path),
-        Err(Error::InvalidPath { .. })
-    ));
+    let result = canonicalize_existing(&path);
+    if cfg!(windows) {
+        // Win32 path normalization drops `missing\..` lexically before any
+        // lookup (for paths that are not verbatim), so the operating system
+        // itself names the temporary directory and the full
+        // canonicalization succeeds. Elsewhere `..` cannot step over a
+        // missing component.
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(result.unwrap(), (canonical.clone(), None));
+        // A verbatim path (`fs::canonicalize` returns one) turns that
+        // normalization off, so the walk's refusal to step over `..` is
+        // still exercised here. `std` parses `..` as a parent component even
+        // in a verbatim path, but `PathBuf::push` drops it from one, so the
+        // text is appended directly. The open fails at `missing`.
+        let mut verbatim = canonical.into_os_string();
+        verbatim.push(r"\missing\..");
+        let verbatim = PathBuf::from(verbatim);
+        assert!(
+            matches!(
+                verbatim.components().next_back(),
+                Some(Component::ParentDir)
+            ),
+            "{verbatim:?}"
+        );
+        assert!(
+            matches!(
+                canonicalize_existing(&verbatim),
+                Err(Error::InvalidPath { .. })
+            ),
+            "{verbatim:?}"
+        );
+    } else {
+        assert!(matches!(result, Err(Error::InvalidPath { .. })));
+    }
     assert!(matches!(
         canonicalize_existing(Path::new("")),
         Err(Error::InvalidPath { .. })

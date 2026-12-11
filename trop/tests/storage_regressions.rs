@@ -759,6 +759,22 @@ fn legacy_preflight_reports_invalid_utf8_text() {
 /// Rows the preflight accepts migrate and decode with the same key.
 #[test]
 fn legacy_rows_that_pass_the_preflight_migrate_and_decode() {
+    // The last use is chrono's maximum (`MAX_STORABLE_UNIX_SECS`) wherever
+    // the platform's `SystemTime` can hold it, as on every Unix. Windows'
+    // FILETIME-based `SystemTime` ends at 910_692_730_085 s after the epoch
+    // (year 30828) and the v2 decoder rejects later timestamps there, so the
+    // largest decodable second is used instead.
+    let last_used_at = [8_210_266_876_799_u64, 910_692_730_085]
+        .into_iter()
+        .find(|&secs| {
+            SystemTime::UNIX_EPOCH
+                .checked_add(Duration::from_secs(secs))
+                .is_some()
+        })
+        .unwrap();
+    assert!(cfg!(windows) || last_used_at == 8_210_266_876_799);
+    let last_used_at = i64::try_from(last_used_at).unwrap();
+
     let dir = tempdir().unwrap();
     let path = dir.path().join("legacy.db");
     let conn = Connection::open(&path).unwrap();
@@ -772,8 +788,8 @@ fn legacy_rows_that_pass_the_preflight_migrate_and_decode() {
         conn.execute(
             "INSERT INTO reservations
              (path, tag, port, project, task, created_at, last_used_at)
-             VALUES (?1, ?2, ?3, 'p', NULL, 0, 8210266876799)",
-            params![path, tag, port],
+             VALUES (?1, ?2, ?3, 'p', NULL, 0, ?4)",
+            params![path, tag, port, last_used_at],
         )
         .unwrap();
     }

@@ -1103,7 +1103,9 @@ mod tests {
         let keys = [
             ReservationKey::new(path.clone(), None).unwrap(),
             ReservationKey::new(path.clone(), Some("web".to_string())).unwrap(),
-            ReservationKey::new(path.join("child"), None).unwrap(),
+            // Spelled out rather than joined: on Windows `join` would insert
+            // `\`, which a `/`-rooted stored key may not contain.
+            ReservationKey::new(PathBuf::from("/test/path/child"), None).unwrap(),
         ];
         for (key, port) in keys.iter().cloned().zip(8080..) {
             let reservation = Reservation::builder(key, Port::try_from(port).unwrap())

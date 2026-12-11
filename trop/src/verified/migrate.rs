@@ -1974,6 +1974,8 @@ pub fn guard_moves<E, F: Fn(usize) -> Option<E>>(
 // ===========================================================================
 
 /// `s[start..]` followed by nothing, appended to `out`.
+// Only `rebase_canonical` calls this.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn push_from(out: &mut Vec<u8>, s: &[u8], start: usize)
     requires
         start <= s.len(),
@@ -2002,6 +2004,9 @@ fn push_from(out: &mut Vec<u8>, s: &[u8], start: usize)
 /// segments (`to`'s segments followed by `orig`'s segments below `from`).
 /// Returns `None` exactly when one input is not canonical or `from` is not a
 /// component prefix of `orig` (`/a/b` is not a prefix of `/a/bc`).
+// Its only production caller (`calculate_new_path` in
+// `crate::operations::migrate`) is Unix-only.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn rebase_canonical(orig: &[u8], from: &[u8], to: &[u8]) -> (r: Option<Vec<u8>>)
     ensures
         r is Some <==> (super::path::spec_is_canonical_abs(orig@, false)

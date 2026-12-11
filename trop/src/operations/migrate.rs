@@ -688,33 +688,45 @@ mod tests {
         assert!(options.dry_run);
     }
 
+    /// The native absolute spelling of the `/`-separated absolute path `p`,
+    /// as production hands `calculate_new_path` (normalized absolute paths):
+    /// `p` itself on Unix, and `p` on drive `C:` with `\` separators on
+    /// Windows (where a `/`-rooted path without a drive is not absolute).
+    fn abs(p: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:{}", p.replace('/', "\\")))
+        } else {
+            PathBuf::from(p)
+        }
+    }
+
     #[test]
     fn test_calculate_new_path_exact_match() {
-        let original = Path::new("/old/path");
-        let from = Path::new("/old/path");
-        let to = Path::new("/new/path");
+        let original = abs("/old/path");
+        let from = abs("/old/path");
+        let to = abs("/new/path");
 
-        let result = calculate_new_path(original, from, to).unwrap();
-        assert_eq!(result, PathBuf::from("/new/path"));
+        let result = calculate_new_path(&original, &from, &to).unwrap();
+        assert_eq!(result, abs("/new/path"));
     }
 
     #[test]
     fn test_calculate_new_path_with_suffix() {
-        let original = Path::new("/old/path/subdir/file");
-        let from = Path::new("/old/path");
-        let to = Path::new("/new/path");
+        let original = abs("/old/path/subdir/file");
+        let from = abs("/old/path");
+        let to = abs("/new/path");
 
-        let result = calculate_new_path(original, from, to).unwrap();
-        assert_eq!(result, PathBuf::from("/new/path/subdir/file"));
+        let result = calculate_new_path(&original, &from, &to).unwrap();
+        assert_eq!(result, abs("/new/path/subdir/file"));
     }
 
     #[test]
     fn test_calculate_new_path_invalid_prefix() {
-        let original = Path::new("/different/path");
-        let from = Path::new("/old/path");
-        let to = Path::new("/new/path");
+        let original = abs("/different/path");
+        let from = abs("/old/path");
+        let to = abs("/new/path");
 
-        let result = calculate_new_path(original, from, to);
+        let result = calculate_new_path(&original, &from, &to);
         assert!(result.is_err());
     }
 
@@ -901,7 +913,9 @@ mod tests {
         execute_migrate(&plan, db)
     }
 
-    #[cfg(unix)]
+    // Not Unix-only: besides the Unix-only database tests below, the
+    // hand-built-plan tests use it, and those never rebase or store a path
+    // (`/w/...` is only a label there), so they run on every platform.
     fn options(from: &str, to: &str) -> MigrateOptions {
         MigrateOptions::new(PathBuf::from(from), PathBuf::from(to)).with_allow_unrelated_path(true)
     }
@@ -1210,6 +1224,7 @@ mod tests {
         assert_eq!(count, 2);
     }
 
+    #[cfg(unix)]
     fn two_connections() -> (tempfile::TempDir, Database, Database) {
         let directory = tempfile::tempdir().unwrap();
         let config = crate::DatabaseConfig::new(directory.path().join("race.db"));
